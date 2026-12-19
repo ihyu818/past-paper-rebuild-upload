@@ -1,0 +1,1239 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>考卷去筆跡重製上傳</title>
+  <!--
+    配對後端：past-paper-rebuild-hub / upload-receiver.gs
+    封包格式：version "1.0"（source: "WEB"）
+    Repo：past-paper-rebuild-upload（Public / GitHub Pages，勿放入金鑰或私密連結）
+    提醒：只要替換下方 CONFIG.GAS_URL，即可與既有 GAS 串接。
+  -->
+  <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+  <style>
+    :root {
+      --navy: #1e3a5f;
+      --navy-dark: #142842;
+      --gold: #d9a441;
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --border: #dbe2ea;
+      --text: #0f172a;
+      --muted: #64748b;
+      --ok: #15803d;
+      --ok-bg: #dcfce7;
+      --warn: #b45309;
+      --warn-bg: #fef3c7;
+      --err: #b91c1c;
+      --err-bg: #fee2e2;
+      --radius: 14px;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      min-height: 100dvh;
+    }
+
+    .topbar {
+      background: var(--navy);
+      color: #fff;
+      padding: calc(16px + env(safe-area-inset-top)) 16px 14px;
+      border-bottom: 3px solid var(--gold);
+    }
+
+    .topbar-inner {
+      max-width: 560px;
+      margin: 0 auto;
+    }
+
+    .topbar h1 {
+      margin: 0;
+      font-size: 1.2rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .topbar p {
+      margin: 4px 0 0;
+      font-size: 0.85rem;
+      color: #cbd5e1;
+    }
+
+    .wrap {
+      max-width: 560px;
+      margin: 0 auto;
+      padding: 14px 12px calc(28px + env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
+
+    .card-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: var(--navy);
+      margin: 0 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .field {
+      margin-bottom: 12px;
+    }
+
+    .field:last-child { margin-bottom: 0; }
+
+    .field label {
+      display: block;
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 5px;
+      color: #334155;
+    }
+
+    .req { color: #dc2626; margin-left: 2px; }
+
+    .field input[type="text"],
+    .field input[type="email"] {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      font-size: 16px; /* 避免 iOS 自動放大 */
+      color: var(--text);
+      background: #fff;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+
+    .field input:focus {
+      border-color: var(--navy);
+      box-shadow: 0 0 0 3px rgba(30, 58, 95, 0.12);
+    }
+
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    @media (max-width: 400px) {
+      .row-2 { grid-template-columns: 1fr; }
+    }
+
+    .remember-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px dashed var(--border);
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+
+    .remember-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+      color: #334155;
+      font-weight: 500;
+    }
+
+    .remember-label input {
+      width: 17px;
+      height: 17px;
+      accent-color: var(--navy);
+    }
+
+    .link-btn {
+      background: none;
+      border: none;
+      padding: 4px 6px;
+      font-size: 0.82rem;
+      color: var(--muted);
+      text-decoration: underline;
+      cursor: pointer;
+    }
+
+    .link-btn:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
+    .upload-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .pick-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 84px;
+      padding: 12px 8px;
+      border-radius: 12px;
+      border: 1.5px solid var(--navy);
+      background: #f8fafc;
+      color: var(--navy);
+      font-size: 0.92rem;
+      font-weight: 700;
+      cursor: pointer;
+      text-align: center;
+      transition: background 0.15s, transform 0.1s, opacity 0.15s;
+    }
+
+    .pick-btn.primary-pick {
+      background: var(--navy);
+      color: #fff;
+    }
+
+    .pick-btn:active:not(:disabled) { transform: scale(0.98); }
+    .pick-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .pick-btn small {
+      font-weight: 400;
+      font-size: 0.74rem;
+      opacity: 0.84;
+    }
+
+    .pick-btn svg {
+      width: 24px;
+      height: 24px;
+    }
+
+    .dropzone {
+      border-radius: 12px;
+      transition: outline 0.12s, background 0.12s;
+    }
+
+    .dropzone.dragover {
+      outline: 2px dashed var(--gold);
+      outline-offset: 6px;
+      background: #fffbeb;
+    }
+
+    .upload-rules {
+      margin: 12px 0 0;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-left: 3px solid var(--gold);
+      font-size: 0.8rem;
+      line-height: 1.6;
+      color: #334155;
+    }
+
+    .upload-rules strong {
+      color: var(--text);
+    }
+
+    .upload-rules .rules-note {
+      display: block;
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: 0.77rem;
+    }
+
+    .queue-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 14px 0 8px;
+      font-size: 0.83rem;
+      font-weight: 600;
+      color: var(--navy);
+      gap: 8px;
+    }
+
+    .photo-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+
+    @media (min-width: 480px) {
+      .photo-grid { grid-template-columns: repeat(3, 1fr); }
+    }
+
+    .photo-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      background: #f8fafc;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .photo-stage {
+      position: relative;
+      aspect-ratio: 1 / 1;
+      background: #0f172a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .photo-stage img {
+      max-width: 92%;
+      max-height: 92%;
+      object-fit: contain;
+      transition: transform 0.2s ease;
+    }
+
+    .page-badge {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      background: rgba(30, 58, 95, 0.92);
+      color: #fff;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+
+    .photo-tools {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      border-top: 1px solid var(--border);
+      background: #fff;
+    }
+
+    .photo-tools button {
+      border: none;
+      border-right: 1px solid var(--border);
+      background: #fff;
+      min-height: 36px;
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: #334155;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .photo-tools button:last-child {
+      border-right: none;
+      color: var(--err);
+    }
+
+    .photo-tools button:disabled {
+      opacity: 0.28;
+      cursor: default;
+    }
+
+    .pdf-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .pdf-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: #f8fafc;
+    }
+
+    .pdf-info {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .pdf-name {
+      font-size: 0.88rem;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .pdf-meta {
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .pill {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+      background: #e2e8f0;
+      color: #334155;
+    }
+
+    .pill.ok { background: var(--ok-bg); color: var(--ok); }
+    .pill.warn { background: var(--warn-bg); color: var(--warn); }
+    .pill.err { background: var(--err-bg); color: var(--err); }
+
+    .rm-btn {
+      border: none;
+      background: none;
+      color: var(--err);
+      font-size: 1.15rem;
+      font-weight: 700;
+      min-width: 32px;
+      min-height: 32px;
+      cursor: pointer;
+    }
+
+    .rm-btn:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
+
+    .submit-btn {
+      width: 100%;
+      min-height: 50px;
+      border: none;
+      border-radius: 12px;
+      background: var(--navy);
+      color: #fff;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgba(30, 58, 95, 0.22);
+      transition: background 0.15s, opacity 0.15s;
+    }
+
+    .submit-btn:hover:not(:disabled) { background: var(--navy-dark); }
+    .submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .progress-box {
+      margin-top: 10px;
+      display: none;
+    }
+
+    .progress-box.show { display: block; }
+
+    .progress-track {
+      width: 100%;
+      height: 8px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--gold);
+      transition: width 0.25s ease;
+    }
+
+    .progress-text {
+      margin-top: 6px;
+      font-size: 0.82rem;
+      color: #334155;
+      text-align: center;
+    }
+
+    .notice {
+      padding: 12px 14px;
+      border-radius: 10px;
+      font-size: 0.86rem;
+      line-height: 1.5;
+      display: none;
+      margin-top: 12px;
+    }
+
+    .notice.show { display: block; }
+    .notice.ok { background: var(--ok-bg); color: #14532d; border: 1px solid #86efac; }
+    .notice.warn { background: var(--warn-bg); color: #78350f; border: 1px solid #fcd34d; }
+    .notice.err { background: var(--err-bg); color: #7f1d1d; border: 1px solid #fca5a5; }
+
+    .notice ul {
+      margin: 6px 0 0;
+      padding-left: 18px;
+    }
+
+    .next-btn {
+      margin-top: 10px;
+      width: 100%;
+      min-height: 44px;
+      border-radius: 10px;
+      border: 1.5px solid var(--navy);
+      background: #fff;
+      color: var(--navy);
+      font-size: 0.92rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <h1>考卷去筆跡重製上傳</h1>
+      <p>上傳照片或 PDF，完成後自動寄回您的信箱</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- 1. 使用者基本資料 -->
+    <section class="card">
+      <div class="card-title">基本資料</div>
+      <div class="field">
+        <label for="emailInput">Email<span class="req">*</span></label>
+        <input id="emailInput" type="email" inputmode="email" autocomplete="email" placeholder="example@mail.com" required />
+      </div>
+      <div class="row-2">
+        <div class="field">
+          <label for="nicknameInput">暱稱</label>
+          <input id="nicknameInput" type="text" autocomplete="nickname" maxlength="60" placeholder="例：王老師（選填）" />
+        </div>
+        <div class="field">
+          <label for="orgInput">服務單位</label>
+          <input id="orgInput" type="text" autocomplete="organization" maxlength="100" placeholder="補習班／學校／家教" />
+        </div>
+      </div>
+      <div class="remember-bar">
+        <label class="remember-label">
+          <input id="rememberCheck" type="checkbox" checked />
+          記住我的資料（下次自動帶入）
+        </label>
+        <button id="clearProfileBtn" type="button" class="link-btn">清除紀錄</button>
+      </div>
+    </section>
+
+    <!-- 2. 上傳區塊 -->
+    <section class="card">
+      <div class="card-title">
+        <span>選擇考卷檔案</span>
+        <span id="modeTag" class="pill hidden"></span>
+      </div>
+
+      <div id="dropzone" class="dropzone">
+        <div class="upload-actions">
+          <button id="cameraBtn" type="button" class="pick-btn primary-pick">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+              <circle cx="12" cy="13" r="3"/>
+            </svg>
+            <span>直接拍照</span>
+            <small>拍同一份考卷（逐頁加）</small>
+          </button>
+
+          <button id="galleryBtn" type="button" class="pick-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <path d="m21 15-5-5L5 21"/>
+            </svg>
+            <span>相簿 / 選 PDF</span>
+            <small>同份照片或獨立 PDF</small>
+          </button>
+        </div>
+
+        <p class="upload-rules">
+          <strong>・上傳照片：</strong>每次限傳<strong>同一份考卷</strong>，最多 <strong>10 張</strong>（依頁序合併成 1 份 PDF）。<br />
+          <strong>・上傳 PDF：</strong>同一次考試的所有頁面須放在<strong>同一份 PDF</strong>；單次最多可傳 <strong>5 份 PDF</strong>（即 5 份考卷，單檔上限 18 MB）。
+          <span class="rules-note">※ 照片與 PDF 請分開上傳，單次勿混用；有多份考卷要拍照，請送出後再傳下一份。</span>
+        </p>
+      </div>
+
+      <input id="cameraInput" type="file" accept="image/*" capture="environment" class="hidden" />
+      <input id="galleryInput" type="file" accept="image/*,application/pdf" multiple class="hidden" />
+
+      <!-- 預覽佇列 -->
+      <div id="queueBox" class="hidden">
+        <div class="queue-head">
+          <span id="queueTitle">已選檔案</span>
+          <button id="clearQueueBtn" type="button" class="link-btn">清空重選</button>
+        </div>
+        <div id="photoGrid" class="photo-grid hidden"></div>
+        <div id="pdfList" class="pdf-list hidden"></div>
+      </div>
+    </section>
+
+    <!-- 3. 送出與狀態 -->
+    <section class="card">
+      <button id="submitBtn" type="button" class="submit-btn" disabled>請先加入考卷照片或 PDF</button>
+      <div id="progressBox" class="progress-box">
+        <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+        <div id="progressText" class="progress-text">準備中…</div>
+      </div>
+      <div id="noticeBox" class="notice"></div>
+      <button id="nextExamBtn" type="button" class="next-btn hidden">繼續上傳下一份考卷</button>
+    </section>
+  </main>
+
+  <script>
+    // ===== 系統設定（未來調整上限或欄位只改這裡） =====
+    const CONFIG = {
+      GAS_URL: 'https://script.google.com/macros/s/AKfycbx5SBqJRB7K3028FUJbkaswwUgrLYDgcO7tPQD_9k0YEF21LtfD5gXoSsgMBfAS1aGe/exec',
+      SOURCE: 'WEB',
+      CLIENT_VERSION: 'upload-html-v1.1',
+      MAX_PHOTOS: 10,
+      MAX_PDF_BATCH: 5,
+      MAX_FILE_MB: 18,
+      IMAGE_MAX_EDGE: 1800,
+      IMAGE_QUALITY: 0.80,
+      COOKIE_NAME: 'pprf_user_profile',
+      COOKIE_DAYS: 365
+    };
+
+    // ===== 狀態管理 =====
+    let mode = ''; // '' | 'photo' | 'pdf'
+    let photoItems = []; // { id, file, previewUrl, rotation }
+    let pdfItems = [];   // { id, file, key, status, pillClass }
+    let isUploading = false;
+    let idCounter = 1;
+
+    const el = {
+      email: document.getElementById('emailInput'),
+      nickname: document.getElementById('nicknameInput'),
+      org: document.getElementById('orgInput'),
+      remember: document.getElementById('rememberCheck'),
+      clearProfile: document.getElementById('clearProfileBtn'),
+      cameraBtn: document.getElementById('cameraBtn'),
+      galleryBtn: document.getElementById('galleryBtn'),
+      cameraInput: document.getElementById('cameraInput'),
+      galleryInput: document.getElementById('galleryInput'),
+      dropzone: document.getElementById('dropzone'),
+      modeTag: document.getElementById('modeTag'),
+      queueBox: document.getElementById('queueBox'),
+      queueTitle: document.getElementById('queueTitle'),
+      clearQueue: document.getElementById('clearQueueBtn'),
+      photoGrid: document.getElementById('photoGrid'),
+      pdfList: document.getElementById('pdfList'),
+      submitBtn: document.getElementById('submitBtn'),
+      progressBox: document.getElementById('progressBox'),
+      progressFill: document.getElementById('progressFill'),
+      progressText: document.getElementById('progressText'),
+      noticeBox: document.getElementById('noticeBox'),
+      nextExamBtn: document.getElementById('nextExamBtn')
+    };
+
+    // ===== Cookie 記憶讀寫（含 localStorage 備援） =====
+    function saveProfile() {
+      const profile = {
+        email: el.email.value.trim(),
+        nickname: el.nickname.value.trim(),
+        organization: el.org.value.trim()
+      };
+      if (!el.remember.checked) {
+        deleteProfile();
+        return;
+      }
+      const encoded = encodeURIComponent(JSON.stringify(profile));
+      const maxAge = CONFIG.COOKIE_DAYS * 86400;
+      const secure = location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `${CONFIG.COOKIE_NAME}=${encoded}; max-age=${maxAge}; path=/; SameSite=Lax${secure}`;
+      try { localStorage.setItem(CONFIG.COOKIE_NAME, JSON.stringify(profile)); } catch {}
+    }
+
+    function loadProfile() {
+      let profile = null;
+      const prefix = CONFIG.COOKIE_NAME + '=';
+      const cookies = document.cookie ? document.cookie.split('; ') : [];
+      for (const c of cookies) {
+        if (c.startsWith(prefix)) {
+          try { profile = JSON.parse(decodeURIComponent(c.slice(prefix.length))); } catch {}
+          break;
+        }
+      }
+      if (!profile) {
+        try {
+          const raw = localStorage.getItem(CONFIG.COOKIE_NAME);
+          if (raw) profile = JSON.parse(raw);
+        } catch {}
+      }
+      if (profile) {
+        el.email.value = profile.email || '';
+        el.nickname.value = profile.nickname || '';
+        el.org.value = profile.organization || '';
+        el.remember.checked = true;
+      }
+    }
+
+    function deleteProfile() {
+      const secure = location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `${CONFIG.COOKIE_NAME}=; max-age=0; path=/; SameSite=Lax${secure}`;
+      try { localStorage.removeItem(CONFIG.COOKIE_NAME); } catch {}
+    }
+
+    // ===== UI 通知與進度 =====
+    function showNotice(type, text, listItems) {
+      el.noticeBox.className = `notice show ${type}`;
+      el.noticeBox.textContent = '';
+      const msg = document.createElement('div');
+      msg.textContent = text;
+      el.noticeBox.appendChild(msg);
+
+      if (listItems && listItems.length > 0) {
+        const ul = document.createElement('ul');
+        listItems.forEach((line) => {
+          const li = document.createElement('li');
+          li.textContent = line;
+          ul.appendChild(li);
+        });
+        el.noticeBox.appendChild(ul);
+      }
+    }
+
+    function hideNotice() {
+      el.noticeBox.className = 'notice';
+      el.noticeBox.textContent = '';
+    }
+
+    function setProgress(pct, text) {
+      el.progressBox.classList.add('show');
+      el.progressFill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+      el.progressText.textContent = text;
+    }
+
+    function hideProgress() {
+      el.progressBox.classList.remove('show');
+      el.progressFill.style.width = '0%';
+    }
+
+    // ===== 檔案選取與佇列渲染 =====
+    function addFiles(fileList) {
+      if (isUploading || !fileList || fileList.length === 0) return;
+      hideNotice();
+      el.nextExamBtn.classList.add('hidden');
+
+      const incoming = Array.from(fileList);
+      const isPdfFile = (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
+      const isImgFile = (f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name);
+
+      const imgs = incoming.filter(isImgFile);
+      const pdfs = incoming.filter(isPdfFile);
+      const warnings = [];
+      let hasErr = false;
+
+      if (imgs.length === 0 && pdfs.length === 0) {
+        showNotice('warn', '僅支援圖片（JPG / PNG / WebP）或 PDF 檔案。');
+        return;
+      }
+
+      if (!mode) {
+        mode = imgs.length >= pdfs.length ? 'photo' : 'pdf';
+      }
+
+      if (mode === 'photo') {
+        if (pdfs.length > 0) {
+          warnings.push('目前為照片模式（限同一份考卷），已略過 PDF 檔；如需上傳 PDF 請先清空重選。');
+        }
+        let added = 0;
+        let overflow = false;
+        for (const f of imgs) {
+          if (photoItems.length >= CONFIG.MAX_PHOTOS) {
+            overflow = true;
+            break;
+          }
+          photoItems.push({
+            id: idCounter++,
+            file: f,
+            previewUrl: URL.createObjectURL(f),
+            rotation: 0
+          });
+          added++;
+        }
+        if (overflow) {
+          warnings.push(`單份考卷最多 ${CONFIG.MAX_PHOTOS} 張照片，已略過多餘檔案。`);
+        }
+        if (added === 0 && photoItems.length === 0) mode = '';
+      } else if (mode === 'pdf') {
+        if (imgs.length > 0) {
+          warnings.push('目前為 PDF 模式，已略過照片檔；如需拍照或上傳照片請先清空重選。');
+        }
+        let added = 0;
+        let overflow = false;
+        for (const f of pdfs) {
+          const key = `${f.name}__${f.size}__${f.lastModified}`;
+          if (pdfItems.some((item) => item.key === key)) {
+            warnings.push(`已略過重複選取的檔案：「${f.name}」`);
+            continue;
+          }
+          if (pdfItems.length >= CONFIG.MAX_PDF_BATCH) {
+            overflow = true;
+            break;
+          }
+          if (f.size > CONFIG.MAX_FILE_MB * 1024 * 1024) {
+            hasErr = true;
+            warnings.push(`「${f.name}」超過 ${CONFIG.MAX_FILE_MB} MB 上限，已略過。`);
+            continue;
+          }
+          pdfItems.push({
+            id: idCounter++,
+            file: f,
+            key: key,
+            status: '待上傳',
+            pillClass: ''
+          });
+          added++;
+        }
+        if (overflow) {
+          warnings.push(`單次最多批次上傳 ${CONFIG.MAX_PDF_BATCH} 份 PDF（即 ${CONFIG.MAX_PDF_BATCH} 份考卷）。`);
+        }
+        if (added === 0 && pdfItems.length === 0) mode = '';
+      }
+
+      if (warnings.length === 1) {
+        showNotice(hasErr ? 'err' : 'warn', warnings[0]);
+      } else if (warnings.length > 1) {
+        showNotice(hasErr ? 'err' : 'warn', '部分檔案未加入清單：', warnings);
+      }
+
+      renderQueue();
+    }
+
+    function clearQueue() {
+      photoItems.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+      photoItems = [];
+      pdfItems = [];
+      mode = '';
+      el.nextExamBtn.classList.add('hidden');
+      hideProgress();
+      renderQueue();
+    }
+
+    function renderQueue() {
+      el.cameraBtn.disabled = isUploading;
+      el.galleryBtn.disabled = isUploading;
+      el.clearQueue.disabled = isUploading;
+
+      if (!mode || (mode === 'photo' && photoItems.length === 0) || (mode === 'pdf' && pdfItems.length === 0)) {
+        mode = '';
+        el.modeTag.classList.add('hidden');
+        el.queueBox.classList.add('hidden');
+        el.photoGrid.classList.add('hidden');
+        el.pdfList.classList.add('hidden');
+        el.submitBtn.disabled = true;
+        el.submitBtn.textContent = '請先加入考卷照片或 PDF';
+        return;
+      }
+
+      el.queueBox.classList.remove('hidden');
+      el.modeTag.classList.remove('hidden');
+
+      if (mode === 'photo') {
+        el.modeTag.textContent = '照片模式（1 份考卷）';
+        el.queueTitle.textContent = `同一份考卷：已選 ${photoItems.length} / ${CONFIG.MAX_PHOTOS} 張（由左至右即頁序）`;
+        el.pdfList.classList.add('hidden');
+        el.photoGrid.classList.remove('hidden');
+        el.photoGrid.textContent = '';
+
+        photoItems.forEach((item, idx) => {
+          const card = document.createElement('div');
+          card.className = 'photo-item';
+
+          const stage = document.createElement('div');
+          stage.className = 'photo-stage';
+
+          const img = document.createElement('img');
+          img.src = item.previewUrl;
+          img.alt = `第 ${idx + 1} 頁`;
+          img.style.transform = `rotate(${item.rotation}deg)`;
+
+          const badge = document.createElement('span');
+          badge.className = 'page-badge';
+          badge.textContent = `P${idx + 1}`;
+
+          stage.appendChild(img);
+          stage.appendChild(badge);
+
+          const tools = document.createElement('div');
+          tools.className = 'photo-tools';
+
+          const leftBtn = document.createElement('button');
+          leftBtn.type = 'button';
+          leftBtn.textContent = '←';
+          leftBtn.title = '往前移';
+          leftBtn.disabled = isUploading || idx === 0;
+          leftBtn.onclick = () => {
+            [photoItems[idx - 1], photoItems[idx]] = [photoItems[idx], photoItems[idx - 1]];
+            renderQueue();
+          };
+
+          const rightBtn = document.createElement('button');
+          rightBtn.type = 'button';
+          rightBtn.textContent = '→';
+          rightBtn.title = '往後移';
+          rightBtn.disabled = isUploading || idx === photoItems.length - 1;
+          rightBtn.onclick = () => {
+            [photoItems[idx], photoItems[idx + 1]] = [photoItems[idx + 1], photoItems[idx]];
+            renderQueue();
+          };
+
+          const rotBtn = document.createElement('button');
+          rotBtn.type = 'button';
+          rotBtn.textContent = '↻';
+          rotBtn.title = '向右旋轉 90°';
+          rotBtn.disabled = isUploading;
+          rotBtn.onclick = () => {
+            item.rotation = (item.rotation + 90) % 360;
+            renderQueue();
+          };
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.textContent = '×';
+          delBtn.title = '移除';
+          delBtn.disabled = isUploading;
+          delBtn.onclick = () => {
+            URL.revokeObjectURL(item.previewUrl);
+            photoItems.splice(idx, 1);
+            renderQueue();
+          };
+
+          tools.append(leftBtn, rightBtn, rotBtn, delBtn);
+          card.append(stage, tools);
+          el.photoGrid.appendChild(card);
+        });
+
+        el.submitBtn.disabled = isUploading;
+        el.submitBtn.textContent = `合併 ${photoItems.length} 張並上傳（1 份考卷）`;
+      } else {
+        el.modeTag.textContent = 'PDF 批次模式';
+        el.queueTitle.textContent = `已選 ${pdfItems.length} / ${CONFIG.MAX_PDF_BATCH} 份 PDF（1 檔＝1 份考卷）`;
+        el.photoGrid.classList.add('hidden');
+        el.pdfList.classList.remove('hidden');
+        el.pdfList.textContent = '';
+
+        pdfItems.forEach((item, idx) => {
+          const row = document.createElement('div');
+          row.className = 'pdf-item';
+
+          const info = document.createElement('div');
+          info.className = 'pdf-info';
+
+          const nameEl = document.createElement('div');
+          nameEl.className = 'pdf-name';
+          nameEl.textContent = item.file.name;
+
+          const metaEl = document.createElement('div');
+          metaEl.className = 'pdf-meta';
+          metaEl.textContent = `${(item.file.size / 1024 / 1024).toFixed(2)} MB`;
+
+          info.append(nameEl, metaEl);
+
+          const pill = document.createElement('span');
+          pill.className = `pill ${item.pillClass}`.trim();
+          pill.textContent = item.status;
+
+          const rm = document.createElement('button');
+          rm.type = 'button';
+          rm.className = 'rm-btn';
+          rm.textContent = '×';
+          rm.disabled = isUploading;
+          rm.onclick = () => {
+            pdfItems.splice(idx, 1);
+            renderQueue();
+          };
+
+          row.append(info, pill, rm);
+          el.pdfList.appendChild(row);
+        });
+
+        el.submitBtn.disabled = isUploading;
+        el.submitBtn.textContent = `上傳這 ${pdfItems.length} 份 PDF（${pdfItems.length} 份考卷）`;
+      }
+    }
+
+    // ===== 圖片壓縮、轉向與 PDF 合併 =====
+    async function loadBitmap(file) {
+      if ('createImageBitmap' in window) {
+        try {
+          const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+          return { src: bmp, w: bmp.width, h: bmp.height, close: () => bmp.close() };
+        } catch {}
+      }
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => resolve({
+          src: img,
+          w: img.naturalWidth,
+          h: img.naturalHeight,
+          close: () => URL.revokeObjectURL(url)
+        });
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          reject(new Error(`無法讀取圖片：${file.name}`));
+        };
+        img.src = url;
+      });
+    }
+
+    async function imageToCompressedJpegBytes(file, rotationDeg) {
+      const loaded = await loadBitmap(file);
+      try {
+        const maxEdge = CONFIG.IMAGE_MAX_EDGE;
+        const scale = Math.min(1, maxEdge / Math.max(loaded.w, loaded.h));
+        const drawW = Math.max(1, Math.round(loaded.w * scale));
+        const drawH = Math.max(1, Math.round(loaded.h * scale));
+        const swap = rotationDeg % 180 !== 0;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = swap ? drawH : drawW;
+        canvas.height = swap ? drawW : drawH;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.rotate((rotationDeg * Math.PI) / 180);
+        ctx.drawImage(loaded.src, -drawW / 2, -drawH / 2, drawW, drawH);
+
+        const blob = await new Promise((resolve) =>
+          canvas.toBlob(resolve, 'image/jpeg', CONFIG.IMAGE_QUALITY)
+        );
+        if (!blob) throw new Error(`圖片壓縮失敗：${file.name}`);
+        return new Uint8Array(await blob.arrayBuffer());
+      } finally {
+        loaded.close();
+      }
+    }
+
+    async function buildMergedPdf(items) {
+      if (!window.PDFLib) {
+        throw new Error('PDF 合併元件尚未載入，請重新整理頁面後再試。');
+      }
+      const pdfDoc = await PDFLib.PDFDocument.create();
+
+      for (let i = 0; i < items.length; i++) {
+        setProgress(Math.round((i / items.length) * 65), `壓縮並排版第 ${i + 1} / ${items.length} 張…`);
+        const jpgBytes = await imageToCompressedJpegBytes(items[i].file, items[i].rotation);
+        const img = await pdfDoc.embedJpg(jpgBytes);
+        const isLandscape = img.width > img.height;
+        const pageW = isLandscape ? 841.89 : 595.28;
+        const pageH = pageW * (img.height / img.width);
+        const page = pdfDoc.addPage([pageW, pageH]);
+        page.drawImage(img, { x: 0, y: 0, width: pageW, height: pageH });
+      }
+
+      setProgress(72, '產生 PDF 檔案…');
+      return new Uint8Array(await pdfDoc.save());
+    }
+
+    function uint8ToBase64(bytes) {
+      let binary = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+      }
+      return btoa(binary);
+    }
+
+    function buildPhotoExamName(count) {
+      const d = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      return `手機拍攝_${count}頁_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.pdf`;
+    }
+
+    // ===== 送出到 GAS =====
+    async function postToGas(fileName, fileType, pageCount, pdfBytes) {
+      const sizeMb = pdfBytes.length / 1024 / 1024;
+      if (sizeMb > CONFIG.MAX_FILE_MB) {
+        throw new Error(`合併後檔案達 ${sizeMb.toFixed(1)} MB，超過上限 ${CONFIG.MAX_FILE_MB} MB`);
+      }
+
+      const payload = {
+        version: '1.0',
+        source: CONFIG.SOURCE,
+        sender: {
+          email: el.email.value.trim(),
+          nickname: el.nickname.value.trim(),
+          organization: el.org.value.trim()
+        },
+        file: {
+          fileName: fileName,
+          mimeType: 'application/pdf',
+          fileType: fileType,
+          pageCount: pageCount,
+          base64: uint8ToBase64(pdfBytes)
+        },
+        meta: {
+          client: CONFIG.CLIENT_VERSION,
+          uploadedAt: new Date().toISOString()
+        }
+      };
+
+      const resp = await fetch(CONFIG.GAS_URL, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+
+      const text = await resp.text();
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error('伺服器回應格式異常，請確認 GAS 部署權限是否設為「所有人」');
+      }
+      if (!data.ok) {
+        throw new Error(data.error || '上傳失敗');
+      }
+      return data;
+    }
+
+    async function handleSubmit() {
+      if (isUploading) return;
+      hideNotice();
+
+      if (!CONFIG.GAS_URL || CONFIG.GAS_URL.includes('貼上部署後')) {
+        showNotice('err', '尚未設定 GAS_URL，請先在 HTML 的 CONFIG 區塊填入部署網址。');
+        return;
+      }
+
+      const email = el.email.value.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        showNotice('err', '請先填寫正確的 Email，才能將重製好的考卷寄回給您。');
+        el.email.focus();
+        return;
+      }
+
+      saveProfile();
+      isUploading = true;
+      renderQueue();
+      el.nextExamBtn.classList.add('hidden');
+
+      try {
+        if (mode === 'photo') {
+          const pdfBytes = await buildMergedPdf(photoItems);
+          setProgress(85, `上傳至伺服器（${(pdfBytes.length / 1024 / 1024).toFixed(2)} MB）…`);
+          const name = buildPhotoExamName(photoItems.length);
+          const res = await postToGas(name, 'PHOTO_MERGED', photoItems.length, pdfBytes);
+          setProgress(100, '完成');
+
+          const type = res.duplicate ? 'warn' : 'ok';
+          showNotice(type, res.message, [`任務編號：${res.jobId}`]);
+          el.nextExamBtn.classList.remove('hidden');
+        } else if (mode === 'pdf') {
+          const lines = [];
+          let failCount = 0;
+
+          for (let i = 0; i < pdfItems.length; i++) {
+            const item = pdfItems[i];
+            item.status = '上傳中';
+            item.pillClass = 'warn';
+            renderQueue();
+            setProgress(Math.round((i / pdfItems.length) * 100), `正在上傳 ${i + 1} / ${pdfItems.length}：${item.file.name}`);
+
+            try {
+              const bytes = new Uint8Array(await item.file.arrayBuffer());
+              const res = await postToGas(item.file.name, 'PDF', '', bytes);
+              item.status = res.duplicate ? '重複檔案' : '已完成';
+              item.pillClass = res.duplicate ? 'warn' : 'ok';
+              lines.push(`${item.file.name} → ${res.jobId}${res.duplicate ? '（重複）' : ''}`);
+            } catch (err) {
+              failCount++;
+              item.status = '失敗';
+              item.pillClass = 'err';
+              lines.push(`${item.file.name} → 失敗：${err.message}`);
+            }
+            renderQueue();
+          }
+
+          setProgress(100, '批次處理結束');
+          if (failCount === 0) {
+            showNotice('ok', `已完成 ${pdfItems.length} 份 PDF 上傳，完成後將寄送至 ${email}`, lines);
+          } else {
+            showNotice('warn', `部分上傳失敗（失敗 ${failCount} / ${pdfItems.length} 份）`, lines);
+          }
+          el.nextExamBtn.classList.remove('hidden');
+        }
+      } catch (err) {
+        hideProgress();
+        showNotice('err', err.message || '上傳時發生錯誤，請稍後再試。');
+      } finally {
+        isUploading = false;
+        renderQueue();
+      }
+    }
+
+    // ===== 事件綁定 =====
+    el.cameraBtn.addEventListener('click', () => el.cameraInput.click());
+    el.galleryBtn.addEventListener('click', () => el.galleryInput.click());
+
+    el.cameraInput.addEventListener('change', (e) => {
+      addFiles(e.target.files);
+      e.target.value = '';
+    });
+
+    el.galleryInput.addEventListener('change', (e) => {
+      addFiles(e.target.files);
+      e.target.value = '';
+    });
+
+    el.dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      el.dropzone.classList.add('dragover');
+    });
+    el.dropzone.addEventListener('dragleave', () => el.dropzone.classList.remove('dragover'));
+    el.dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      el.dropzone.classList.remove('dragover');
+      addFiles(e.dataTransfer.files);
+    });
+
+    [el.email, el.nickname, el.org].forEach((input) => {
+      input.addEventListener('blur', saveProfile);
+    });
+    el.remember.addEventListener('change', () => {
+      if (el.remember.checked) saveProfile();
+      else deleteProfile();
+    });
+    el.clearProfile.addEventListener('click', () => {
+      deleteProfile();
+      el.email.value = '';
+      el.nickname.value = '';
+      el.org.value = '';
+      showNotice('ok', '已清除本機記住的個人資料。');
+    });
+
+    el.clearQueue.addEventListener('click', () => {
+      if (!isUploading) {
+        clearQueue();
+        hideNotice();
+      }
+    });
+    el.nextExamBtn.addEventListener('click', () => {
+      clearQueue();
+      hideNotice();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    el.submitBtn.addEventListener('click', handleSubmit);
+
+    // 初始化載入 Cookie
+    loadProfile();
+  </script>
+</body>
+</html>
